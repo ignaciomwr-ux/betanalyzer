@@ -10,9 +10,18 @@ from supabase import create_client
 from dotenv import load_dotenv
 
 load_dotenv()
-ODDS_API_KEY = os.getenv("ODDS_API_KEY", "").strip()
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
-SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
+
+def get_secret(key):
+    try:
+        if key in st.secrets:
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return os.getenv(key, "").strip()
+
+ODDS_API_KEY = get_secret("ODDS_API_KEY")
+SUPABASE_URL = get_secret("SUPABASE_URL")
+SUPABASE_KEY = get_secret("SUPABASE_KEY")
 
 st.set_page_config(page_title="BetAnalyzer Pro", page_icon="⚽", layout="wide")
 
@@ -39,7 +48,7 @@ LIGAS_API = {
 @st.cache_data(ttl=21600)
 def obtener_partidos_reales(liga_nombre):
     if not ODDS_API_KEY:
-        return [], "Falta ODDS_API_KEY en .env"
+        return [], "Falta ODDS_API_KEY en Secrets"
 
     sport_key = LIGAS_API[liga_nombre]
     url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds"
@@ -248,62 +257,71 @@ with tab1:
             col_b1, col_b2 = st.columns(2)
             if col_b1.button("💾 Guardar Apuesta", type="primary"):
                 if supabase:
-                    eventos_txt = " + ".join([x["evento"] for x in st.session_state.carrito_combi])
-                    selecciones_txt = " | ".join([f"{x['evento']}: {x['seleccion']}" for x in st.session_state.carrito_combi])
-                    comp_txt = st.session_state.carrito_combi[0]["competicion"] if len(st.session_state.carrito_combi) == 1 else "Combinada"
+                    try:
+                        eventos_txt = " + ".join([x["evento"] for x in st.session_state.carrito_combi])
+                        selecciones_txt = " | ".join([f"{x['evento']}: {x['seleccion']}" for x in st.session_state.carrito_combi])
+                        comp_txt = st.session_state.carrito_combi[0]["competicion"] if len(st.session_state.carrito_combi) == 1 else "Combinada"
 
-                    supabase.table("mis_apuestas").insert({
-                        "fecha_partido": st.session_state.carrito_combi[0]["fecha"],
-                        "competicion": comp_txt,
-                        "evento": eventos_txt,
-                        "tipo_apuesta": tipo,
-                        "seleccion": selecciones_txt,
-                        "cuota": cuota_total,
-                        "importe": importe,
-                        "estado": "Pendiente",
-                        "beneficio_neto": 0
-                    }).execute()
-                    st.session_state.carrito_combi = []
-                    st.success("¡Apuesta guardada en tu historial!")
-                    st.rerun()
+                        supabase.table("mis_apuestas").insert({
+                            "fecha_partido": datetime.now(timezone.utc).isoformat(),
+                            "competicion": comp_txt,
+                            "evento": eventos_txt,
+                            "tipo_apuesta": tipo,
+                            "seleccion": selecciones_txt,
+                            "cuota": float(cuota_total),
+                            "importe": float(importe),
+                            "estado": "Pendiente",
+                            "beneficio_neto": 0.0
+                        }).execute()
+                        st.session_state.carrito_combi = []
+                        st.success("¡Apuesta guardada!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Error al guardar en Supabase: {e}")
 
             if col_b2.button("🗑️ Vaciar"):
                 st.session_state.carrito_combi = []
                 st.rerun()
 
 with tab2:
-    st.subheader("📈 Rendimiento y Control de Ganancias")
     if not supabase:
-        st.warning("No se detectaron claves de Supabase en .env")
+        st.warning("No se detectaron claves de Supabase en Secrets")
     else:
-        bankroll_inicial = st.number_input("🏦 Bankroll Inicial (€):", min_value=0.0, value=2.71, step=0.50, format="%.2f")
+        col_bk, _ = st.columns([1, 2])
+        bankroll_inicial = col_bk.number_input("🏦 Bankroll Inicial (€):", min_value=0.0, value=2.71, step=0.50, format="%.2f")
 
-        with st.expander("➕ Añadir apuesta manualmente"):
-            with st.form("form_manual"):
-                fc1, fc2, fc3 = st.columns(3)
-                m_comp = fc1.selectbox("Competición", ["LaLiga", "LaLiga Hypermotion", "Premier League", "Champions League", "Europa League", "Conference League", "Combinada"])
-                m_evento = fc2.text_input("Partido(s)", placeholder="Ej: Betis vs Sevilla")
-                m_sel = fc3.text_input("Selección", placeholder="Ej: Más de 1.5 goles")
-                fc4, fc5, fc6 = st.columns(3)
-                m_cuota = fc4.number_input("Cuota", min_value=1.01, value=1.80, step=0.05)
-                m_imp = fc5.number_input("Importe (€)", min_value=0.10, value=1.00, step=0.25, format="%.2f")
-                m_estado = fc6.selectbox("Estado inicial", ["Pendiente", "Ganada", "Perdida", "Nula"])
+        st.subheader("⚡ Apunte Rápido (3 datos y listo)")
+        with st.form("apunte_rapido", clear_on_submit=True):
+            c1, c2, c3, c4, c5 = st.columns([3, 1, 1, 1.2, 1])
+            r_apuesta = c1.text_input("¿Qué apostaste?", placeholder="Ej: Madrid gana + Over 1.5")
+            r_cuota = c2.number_input("Cuota", min_value=1.01, value=1.85, step=0.05, format="%.2f")
+            r_imp = c3.number_input("Importe (€)", min_value=0.10, value=0.50, step=0.10, format="%.2f")
+            r_est = c4.selectbox("Estado", ["Pendiente", "Ganada", "Perdida", "Nula"])
+            c5.write("")
+            c5.write("")
+            enviado = c5.form_submit_button("➕ Guardar", type="primary")
 
-                if st.form_submit_button("Guardar en Base de Datos"):
-                    neto = round(m_imp * (m_cuota - 1), 2) if m_estado == "Ganada" else (-m_imp if m_estado == "Perdida" else 0.0)
-                    supabase.table("mis_apuestas").insert({
-                        "fecha_partido": datetime.now().isoformat(),
-                        "competicion": m_comp,
-                        "evento": m_evento,
-                        "tipo_apuesta": "Manual",
-                        "seleccion": m_sel,
-                        "cuota": m_cuota,
-                        "importe": m_imp,
-                        "estado": m_estado,
-                        "beneficio_neto": neto
-                    }).execute()
-                    st.success("Apuesta registrada correctamente.")
-                    st.rerun()
+            if enviado:
+                if not r_apuesta.strip():
+                    st.warning("Escribe qué apostaste en el primer cuadro.")
+                else:
+                    try:
+                        neto = round(r_imp * (r_cuota - 1), 2) if r_est == "Ganada" else (-round(r_imp, 2) if r_est == "Perdida" else 0.0)
+                        supabase.table("mis_apuestas").insert({
+                            "fecha_partido": datetime.now(timezone.utc).isoformat(),
+                            "competicion": "General",
+                            "evento": r_apuesta.strip(),
+                            "tipo_apuesta": "Rápida",
+                            "seleccion": r_apuesta.strip(),
+                            "cuota": float(r_cuota),
+                            "importe": float(r_imp),
+                            "estado": r_est,
+                            "beneficio_neto": float(neto)
+                        }).execute()
+                        st.success("¡Guardada!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Error al guardar en Supabase: {e}")
 
         try:
             datos = supabase.table("mis_apuestas").select("*").order("id", desc=True).execute().data
@@ -313,59 +331,72 @@ with tab2:
 
         if not datos:
             st.metric("💰 Saldo Actual", f"{bankroll_inicial:.2f} €", "0.00 €")
-            st.info("Aún no tienes apuestas registradas. Añade una desde la Mesa de Análisis o con el formulario de arriba.")
+            st.info("Aún no tienes apuestas registradas. Usa la barra de arriba para apuntar tu primera apuesta en 5 segundos.")
         else:
             df = pd.DataFrame(datos)
             df["fecha_creacion"] = pd.to_datetime(df["fecha_creacion"])
 
-            periodo = st.radio("Periodo de análisis:", ["Todo el historial", "Esta Semana (7 días)", "Este Mes (30 días)", "Este Año"], horizontal=True)
-            ahora = pd.Timestamp.now(tz="UTC")
-            if periodo == "Esta Semana (7 días)":
-                df_filt = df[df["fecha_creacion"] >= ahora - pd.Timedelta(days=7)]
-            elif periodo == "Este Mes (30 días)":
-                df_filt = df[df["fecha_creacion"] >= ahora - pd.Timedelta(days=30)]
-            elif periodo == "Este Año":
-                df_filt = df[df["fecha_creacion"].dt.year == ahora.year]
-            else:
-                df_filt = df
-
-            resueltas = df_filt[df_filt["estado"].isin(["Ganada", "Perdida", "Nula"])]
+            resueltas = df[df["estado"].isin(["Ganada", "Perdida", "Nula"])]
             apostado = resueltas["importe"].sum()
             beneficio = resueltas["beneficio_neto"].sum()
-            saldo_actual = round(bankroll_inicial + df[df["estado"].isin(["Ganada", "Perdida", "Nula"])]["beneficio_neto"].sum(), 2)
+            saldo_actual = round(bankroll_inicial + beneficio, 2)
             yield_pct = (beneficio / apostado * 100) if apostado > 0 else 0
             aciertos = len(resueltas[resueltas["estado"] == "Ganada"])
             winrate = (aciertos / len(resueltas) * 100) if len(resueltas) > 0 else 0
 
+            st.divider()
             m0, m1, m2, m3, m4 = st.columns(5)
             m0.metric("💰 Saldo Actual", f"{saldo_actual:.2f} €", f"{round(beneficio, 2)} €")
             m1.metric("Beneficio Neto", f"{round(beneficio, 2)} €")
-            m2.metric("Yield (Rentabilidad)", f"{round(yield_pct, 1)} %")
+            m2.metric("Yield", f"{round(yield_pct, 1)} %")
             m3.metric("% Acierto", f"{round(winrate, 1)} %")
             m4.metric("Total Apostado", f"{round(apostado, 2)} €")
+
+            st.subheader("📋 Mis Apuestas (Haz clic en Estado para cambiarlo o marca la casilla para borrar)")
+            df_edit = df[["id", "evento", "cuota", "importe", "estado", "beneficio_neto"]].copy()
+            df_edit["Borrar"] = False
+
+            editado = st.data_editor(
+                df_edit,
+                hide_index=True,
+                disabled=["id", "beneficio_neto"],
+                column_config={
+                    "id": st.column_config.NumberColumn("ID", width="small"),
+                    "evento": st.column_config.TextColumn("Apuesta / Partido", width="large"),
+                    "cuota": st.column_config.NumberColumn("Cuota", format="%.2f", width="small"),
+                    "importe": st.column_config.NumberColumn("Importe (€)", format="%.2f", width="small"),
+                    "estado": st.column_config.SelectboxColumn("Estado", options=["Pendiente", "Ganada", "Perdida", "Nula"], width="medium"),
+                    "beneficio_neto": st.column_config.NumberColumn("Neto (€)", format="%.2f", width="small"),
+                    "Borrar": st.column_config.CheckboxColumn("Borrar", width="small"),
+                },
+                key="tabla_apuestas"
+            )
+
+            if st.button("💾 Aplicar Cambios / Borrados de la Tabla"):
+                try:
+                    for _, row in editado.iterrows():
+                        apuesta_id = int(row["id"])
+                        if row["Borrar"]:
+                            supabase.table("mis_apuestas").delete().eq("id", apuesta_id).execute()
+                        else:
+                            est = row["estado"]
+                            cuo = float(row["cuota"])
+                            imp = float(row["importe"])
+                            neto = round(imp * (cuo - 1), 2) if est == "Ganada" else (-round(imp, 2) if est == "Perdida" else 0.0)
+                            supabase.table("mis_apuestas").update({
+                                "evento": row["evento"],
+                                "cuota": cuo,
+                                "importe": imp,
+                                "estado": est,
+                                "beneficio_neto": float(neto)
+                            }).eq("id", apuesta_id).execute()
+                    st.success("¡Tabla actualizada!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Error actualizando tabla: {e}")
 
             if not resueltas.empty:
                 df_graf = resueltas.sort_values("id").copy()
                 df_graf["Evolucion_Saldo"] = bankroll_inicial + df_graf["beneficio_neto"].cumsum()
                 fig = px.line(df_graf, x="fecha_creacion", y="Evolucion_Saldo", markers=True, title="Evolución de tu Bankroll (€)")
                 st.plotly_chart(fig)
-
-            st.subheader("📋 Historial y Liquidación Rápida")
-            for _, row in df_filt.iterrows():
-                c_info, c_est, c_acc = st.columns([3, 1, 1.5])
-                color = "🟢" if row["estado"] == "Ganada" else ("🔴" if row["estado"] == "Perdida" else ("⚪" if row["estado"] == "Nula" else "🟡"))
-                c_info.write(f"{color} **{row['evento']}** ({row['competicion']}) — *{row['seleccion']}* | Cuota: **@{row['cuota']}** | Importe: **{row['importe']}€**")
-                c_est.write(f"Estado: **{row['estado']}** ({row['beneficio_neto']}€)")
-
-                if row["estado"] == "Pendiente":
-                    b_g, b_p, b_n = c_acc.columns(3)
-                    if b_g.button("✅", key=f"g_{row['id']}", help="Marcar Ganada"):
-                        neto = round(float(row["importe"]) * (float(row["cuota"]) - 1), 2)
-                        supabase.table("mis_apuestas").update({"estado": "Ganada", "beneficio_neto": neto}).eq("id", row["id"]).execute()
-                        st.rerun()
-                    if b_p.button("❌", key=f"p_{row['id']}", help="Marcar Perdida"):
-                        supabase.table("mis_apuestas").update({"estado": "Perdida", "beneficio_neto": -float(row["importe"])}).eq("id", row["id"]).execute()
-                        st.rerun()
-                    if b_n.button("➖", key=f"n_{row['id']}", help="Marcar Nula"):
-                        supabase.table("mis_apuestas").update({"estado": "Nula", "beneficio_neto": 0}).eq("id", row["id"]).execute()
-                        st.rerun()
